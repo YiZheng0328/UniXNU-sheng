@@ -57,7 +57,7 @@ concurrency:
 
 jobs:
   package:
-    runs-on: macos-26
+    runs-on: macos-26-intel
     timeout-minutes: 360
     env:
       HOMEBREW_NO_AUTO_UPDATE: 1
@@ -162,9 +162,32 @@ jobs:
 
       - name: tools
         run: |
-          brew install dtc llvm lld cmake mtools ninja bison pkgconf rustup blacktop/tap/ipsw unifdef zstd openssl@3 glslang
-          LLVM_PREFIX=$(brew --prefix llvm)
-          LLD_PREFIX=$(brew --prefix lld)
+          set -eu
+          LLVM_PREFIX="$(brew --prefix llvm@20)"
+          test -x "$LLVM_PREFIX/bin/clang"
+          LLD_PREFIX="$RUNNER_TEMP/uefi-lld"
+          mkdir -p "$LLD_PREFIX/bin" "$RUNNER_TEMP/sheng-tools"
+          rustup toolchain install 1.89.0 --profile minimal --no-self-update
+          rust_lld="$(rustc +1.89.0 --print sysroot)/lib/rustlib/x86_64-apple-darwin/bin/rust-lld"
+          test -x "$rust_lld"
+          ln -s "$rust_lld" "$LLD_PREFIX/bin/lld-link"
+          ln -s "$rust_lld" "$LLD_PREFIX/bin/ld.lld"
+          "$LLVM_PREFIX/bin/clang" --version | grep 'version 20[.]'
+          "$LLD_PREFIX/bin/lld-link" --version | grep 'LLD 20[.]'
+          echo "$LLD_PREFIX/bin" >> "$GITHUB_PATH"
+          curl --retry 3 -fsSL https://github.com/blacktop/ipsw/releases/download/v3.1.763/ipsw_3.1.763_macOS_x86_64.tar.gz -o "$RUNNER_TEMP/ipsw.tgz"
+          echo "2d5f28e30846598c8ef9b1a222e3403b98da8b3154f274d4f39a0a18fbec3dae  $RUNNER_TEMP/ipsw.tgz" | shasum -a 256 -c -
+          tar xzf "$RUNNER_TEMP/ipsw.tgz" -C "$RUNNER_TEMP/sheng-tools" ipsw
+          export PATH="$RUNNER_TEMP/sheng-tools:$PATH"
+          echo "$RUNNER_TEMP/sheng-tools" >> "$GITHUB_PATH"
+          export HOMEBREW_NO_INSTALL_CLEANUP=1
+          export HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK=1
+          for dep in mtools dtc unifdef bison ninja glslang; do
+            if ! brew list --versions "$dep" >/dev/null; then
+              echo "Installing $dep"
+              brew install "$dep"
+            fi
+          done
           BISON_PREFIX=$(brew --prefix bison)
           # Keep Homebrew llvm OFF PATH so Xcode clang compiles XNU/macOS cleanly.
           {
